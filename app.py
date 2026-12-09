@@ -53,6 +53,7 @@ import argparse
 import fnmatch
 import json
 import logging
+import os
 import re
 import sqlite3
 import threading
@@ -149,6 +150,37 @@ def _load_orthanc_config() -> dict:
 
 
 ORTHANC_CONFIG = _load_orthanc_config()
+
+# Peta modality -> AE Title alat milik RS, mis. {"DX": "DROC"}.
+# File opsional, tidak masuk Git. Kalau tidak ada, station_ae_title dari HIS dipakai apa adanya.
+STATION_AE_CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(ORTHANC_CONFIG_PATH)), "station_ae.json")
+
+
+def _load_station_ae_map() -> dict:
+    try:
+        with open(STATION_AE_CONFIG_PATH, encoding="utf-8") as f:
+            data = json.load(f)
+        return {str(k).upper(): str(v).strip() for k, v in data.items() if str(v).strip()}
+    except FileNotFoundError:
+        return {}
+    except Exception as e:
+        log.error("Gagal membaca %s: %s -- pemetaan AE Title alat tidak dipakai", STATION_AE_CONFIG_PATH, e)
+        return {}
+
+
+STATION_AE_MAP = _load_station_ae_map()
+log.info("Pemetaan AE Title alat: %s", STATION_AE_MAP or "(tidak ada, pakai isian HIS)")
+
+
+def _station_ae_for(order: dict) -> str:
+    """AE Title alat untuk worklist. Isian HIS dipakai hanya kalau itu alat yang dikenal RS;
+    selain itu diganti sesuai modality. Modality tanpa alat (mis. US) -> kosong."""
+    ae = str(order.get("station_ae_title") or "").strip()
+    if not STATION_AE_MAP:
+        return ae
+    if ae.upper() in {v.upper() for v in STATION_AE_MAP.values()}:
+        return ae
+    return STATION_AE_MAP.get(str(order.get("modality") or "").upper(), "")
 
 
 def _init_db():
@@ -679,7 +711,7 @@ def _order_to_worklist_dataset(order: dict) -> Dataset:
 
     sps_item = Dataset()
     sps_item.Modality = order.get("modality", "DX") or "DX"
-    sps_item.ScheduledStationAETitle = order.get("station_ae_title", "") or ""
+    sps_item.ScheduledStationAETitle = _station_ae_for(order)
     sps_item.ScheduledStationName = order.get("station_name", "") or ""
     sps_item.ScheduledProcedureStepStartDate = date_part
     sps_item.ScheduledProcedureStepStartTime = time_part
