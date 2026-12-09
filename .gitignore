@@ -5,3 +5,4 @@ orders.db
 api_tokens.json
 orthanc_config.json
 *.log
+station_ae.json
